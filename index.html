@@ -74,6 +74,7 @@
       font-weight:1000
     }
     .danger{background:var(--bad)!important;border-color:var(--badb)!important}
+    .btn:disabled{opacity:.6;cursor:default}
   </style>
 </head>
 <body>
@@ -97,8 +98,8 @@
   <section class="panel">
     <div class="panelBody">
       <div class="badges">
-        <div class="badge" id="who">👤 الطالب: —</div>
-        <div class="badge" id="cls">🏫 الشعبة: —</div>
+        <div class="badge">👤 الطالب: <span id="studentName">—</span></div>
+        <div class="badge">🏫 الفصل: <span id="studentClass">—</span></div>
         <div class="badge" id="timer">⏱️ الوقت: 12:00</div>
         <div class="badge" id="answered">✅ مجاب: 0 / 10</div>
       </div>
@@ -148,6 +149,7 @@
       <div class="actions">
         <button class="btn btnPrimary" id="submitBtn">تسليم الاختبار</button>
         <button class="btn btnGhost" id="resetBtn" type="button">إعادة المحاولة</button>
+        <button class="btn btnGhost" id="sendBtn" type="button" onclick="sendScore()" disabled>إرسال النتيجة للمعلم</button>
       </div>
 
       <div class="result" id="resultBox"></div>
@@ -157,16 +159,36 @@
 </main>
 
 <script>
-  // بيانات الطالب من الرابط أو localStorage
-  const params = new URLSearchParams(location.search);
-  const nameFromUrl = params.get("name");
-  const clsFromUrl  = params.get("cls");
-  const saved = JSON.parse(localStorage.getItem("studentData") || "null");
-  const studentName = nameFromUrl || (saved && saved.name) || "—";
-  const studentClass = clsFromUrl || (saved && saved.classroom) || "—";
+  /* ------------------ بيانات الطالب من المنصة / الرابط ------------------ */
+  (function loadStudentInfo(){
+    let name = "";
+    let cls  = "";
 
-  document.getElementById("who").textContent = "👤 الطالب: " + studentName;
-  document.getElementById("cls").textContent = "🏫 الشعبة: " + studentClass;
+    // من studentData
+    try {
+      const saved = JSON.parse(localStorage.getItem("studentData") || "null");
+      if (saved) {
+        name = saved.name || "";
+        cls  = saved.classroom || "";
+      }
+    } catch(e){}
+
+    // مفاتيح احتياطية قديمة
+    if (!name) { name = localStorage.getItem("studentName") || ""; }
+    if (!cls)  { cls  = localStorage.getItem("studentClass") || ""; }
+
+    // باراميترات من الرابط إن وُجدت
+    const params = new URLSearchParams(location.search);
+    const nameFromUrl = params.get("name");
+    const clsFromUrl  = params.get("cls");
+    if (nameFromUrl) name = nameFromUrl;
+    if (clsFromUrl)  cls  = clsFromUrl;
+
+    const nameEl  = document.getElementById("studentName");
+    const classEl = document.getElementById("studentClass");
+    if (nameEl)  nameEl.textContent  = name || "—";
+    if (classEl) classEl.textContent = cls  || "—";
+  })();
 
   // بيانات الاختبار
   const EXAM = [
@@ -193,19 +215,23 @@
   ];
 
   // عناصر الصفحة
-  const examArea   = document.getElementById("examArea");
+  const examArea    = document.getElementById("examArea");
   const questionsWrap = document.getElementById("questions");
-  const timerEl    = document.getElementById("timer");
-  const answeredEl = document.getElementById("answered");
-  const bar        = document.getElementById("bar");
-  const resultBox  = document.getElementById("resultBox");
-  const startBtn   = document.getElementById("startBtn");
+  const timerEl     = document.getElementById("timer");
+  const answeredEl  = document.getElementById("answered");
+  const bar         = document.getElementById("bar");
+  const resultBox   = document.getElementById("resultBox");
+  const startBtn    = document.getElementById("startBtn");
+  const submitBtn   = document.getElementById("submitBtn");
+  const resetBtn    = document.getElementById("resetBtn");
+  const sendBtn     = document.getElementById("sendBtn");
 
   const DURATION_SEC = 12 * 60; // 12 دقيقة
   let remaining = DURATION_SEC;
   let timerId   = null;
   let started   = false;
   let submitted = false;
+  let lastScore = null; // درجة الطالب من 100
 
   function fmt(sec){
     const m = String(Math.floor(sec/60)).padStart(2,"0");
@@ -279,6 +305,8 @@
     });
 
     const percent = Math.round((score/total)*100);
+    lastScore = percent;
+
     const level =
       percent >= 90 ? "ممتاز" :
       percent >= 75 ? "جيد جدًا" :
@@ -292,7 +320,12 @@
 
     window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
     document.querySelectorAll('input[type="radio"]').forEach(i=>i.disabled=true);
-    document.getElementById("submitBtn").disabled = true;
+    submitBtn.disabled = true;
+
+    // تفعيل زر الإرسال بعد حساب النتيجة
+    if (sendBtn && sendBtn.dataset.sent !== "true") {
+      sendBtn.disabled = false;
+    }
   }
 
   function reset(){
@@ -300,6 +333,7 @@
     remaining = DURATION_SEC;
     started = false;
     submitted = false;
+    lastScore = null;
 
     examArea.classList.add("locked");
     questionsWrap.innerHTML = "";
@@ -308,6 +342,12 @@
     answeredEl.textContent = "✅ مجاب: 0 / " + EXAM.length;
     timerEl.textContent = "⏱️ الوقت: " + fmt(remaining);
     window.scrollTo({top:0,behavior:"smooth"});
+
+    if (sendBtn) {
+      sendBtn.disabled = true;
+      sendBtn.dataset.sent = "false";
+      sendBtn.textContent = "إرسال النتيجة للمعلم";
+    }
   }
 
   startBtn.addEventListener("click", start);
@@ -322,10 +362,69 @@
     }
   });
 
-  document.getElementById("submitBtn").addEventListener("click", ()=>submit(false));
-  document.getElementById("resetBtn").addEventListener("click", reset);
+  submitBtn.addEventListener("click", ()=>submit(false));
+  resetBtn.addEventListener("click", reset);
 
   timerEl.textContent = "⏱️ الوقت: " + fmt(remaining);
+
+  /* ------------------ ربط Google Sheets عبر Apps Script ------------------ */
+
+  const WEB_APP_URL =
+    "https://script.google.com/macros/s/AKfycbyHVg4Ozz5mD24xw6M7BKh_lTMObtfstWSFIfn8vRLZDQRn2pLp64zKhqRNjsG3OEth/exec";
+
+  // رقم الاختبار لهذا المستودع
+  const examNumber = 5;
+
+  function sendScore() {
+    if (lastScore === null) {
+      alert("رجاءً سلّم الاختبار أولًا ليتم حساب الدرجة، ثم أرسل النتيجة.");
+      return;
+    }
+
+    const nameEl  = document.getElementById("studentName");
+    const classEl = document.getElementById("studentClass");
+    let name = nameEl  ? nameEl.textContent.trim()  : "";
+    let cls  = classEl ? classEl.textContent.trim() : "";
+
+    if (!name || name === "—" || !cls || cls === "—") {
+      alert("⚠️ يرجى العودة للمنصة أولًا وتعبئة اسم الطالب والفصل ثم دخول الاختبار من المنصة.");
+      return;
+    }
+
+    if (!sendBtn) return;
+
+    if (sendBtn.dataset.sent === "true") {
+      alert("✅ تم إرسال النتيجة مسبقًا، ولا حاجة للإرسال مرة أخرى.");
+      return;
+    }
+
+    sendBtn.disabled = true;
+    sendBtn.textContent = "جاري إرسال النتيجة...";
+
+    const formData = new FormData();
+    formData.append("name", name);
+    formData.append("classroom", cls);
+    formData.append("exam", String(examNumber));
+    formData.append("score", String(lastScore));
+
+    fetch(WEB_APP_URL, {
+      method: "POST",
+      body: formData,
+      mode: "no-cors"
+    }).catch(() => {
+      alert("❌ حدث خطأ أثناء إرسال النتيجة، حاول مرة أخرى.");
+      sendBtn.textContent = "إرسال النتيجة للمعلم";
+      sendBtn.disabled = false;
+      return;
+    });
+
+    setTimeout(() => {
+      alert("✅ تم إرسال النتيجة للمعلم وتسجيلها في الجدول.");
+      sendBtn.textContent = "تم إرسال النتيجة ✅";
+      sendBtn.dataset.sent = "true";
+      sendBtn.disabled = true;
+    }, 500);
+  }
 </script>
 
 </body>
